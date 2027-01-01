@@ -1,0 +1,6 @@
+# Install separately from dashboard-lock: GX 1.8 requires Altair < 5.
+delta-spark==3.3.2
+great-expectations==1.8.0
+mlflow-skinny==2.22.1
+pyspark==3.5.7
+pytest==8.3.5

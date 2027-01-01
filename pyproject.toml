@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=69,<76"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "energy-demand-forecasting"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+description = "Academic Great Britain electricity demand platform"
+dependencies = []
+
+[project.scripts]
+energy-backfill = "energy.ingestion.backfill:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+energy = ["catalog.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

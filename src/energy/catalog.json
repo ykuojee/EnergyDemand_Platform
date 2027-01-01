@@ -1,0 +1,437 @@
+{
+  "version": 1,
+  "description": "Curated project metadata and selected fields maintained in the repository. It is not automatic discovery, complete lineage or an availability check.",
+  "assets": [
+    {
+      "id": "elexon_atl",
+      "name": "Elexon actual total load (ATL)",
+      "layer": "Source",
+      "technology": "Elexon REST API",
+      "location": "https://data.elexon.co.uk/bmrs/api/v1/demand/actual/total",
+      "grain": "Source observation and publication revision for a settlement period",
+      "description": "Public source of actual total load. The response does not include a per-row bidding-zone code.",
+      "update": "External source; availability and publication timing are controlled by Elexon.",
+      "inputs": [],
+      "fields": [
+        {
+          "name": "startTime",
+          "type": "timestamp string",
+          "meaning": "Start of settlement interval with timezone.",
+          "unit": "UTC after normalization"
+        },
+        {
+          "name": "publishTime",
+          "type": "timestamp string",
+          "meaning": "Source publication time when present.",
+          "unit": "timestamp"
+        },
+        {
+          "name": "settlementDate",
+          "type": "date string",
+          "meaning": "Settlement date in Europe/London.",
+          "unit": "date"
+        },
+        {
+          "name": "settlementPeriod",
+          "type": "integer",
+          "meaning": "Settlement period within the local day.",
+          "unit": "half-hour index"
+        },
+        {
+          "name": "quantity",
+          "type": "number",
+          "meaning": "Actual total load, interpreted as power.",
+          "unit": "MW"
+        }
+      ]
+    },
+    {
+      "id": "bronze_batch",
+      "name": "Batch raw responses and manifests",
+      "layer": "Bronze",
+      "technology": "MinIO / JSON",
+      "location": "bronze/atl/",
+      "grain": "One source response per captured window, plus manifests and receipts",
+      "description": "Preserves captured responses and their manifests; windows may overlap and contain revisions.",
+      "update": "Published by the manual or orchestrated batch collector; not proof of continuous collection.",
+      "inputs": [
+        {
+          "asset": "elexon_atl",
+          "relation": "source"
+        }
+      ],
+      "fields": [
+        {
+          "name": "data",
+          "type": "array",
+          "meaning": "Observed Elexon response records.",
+          "unit": "source-dependent"
+        },
+        {
+          "name": "metadata",
+          "type": "object",
+          "meaning": "Source response metadata when present.",
+          "unit": "none"
+        }
+      ]
+    },
+    {
+      "id": "bronze_stream",
+      "name": "Structured streaming raw messages and commits",
+      "layer": "Bronze",
+      "technology": "Kafka / MinIO",
+      "location": "bronze/structured/raw/ and bronze/structured/commits/",
+      "grain": "Kafka message or committed micro-batch manifest",
+      "description": "Raw messages may include replay or invalid records. Only confirmed real staging inputs enter the reconciliation.",
+      "update": "Available when the local producer and streaming consumers run; not continuously guaranteed.",
+      "inputs": [
+        {
+          "asset": "elexon_atl",
+          "relation": "polling source"
+        }
+      ],
+      "fields": []
+    },
+    {
+      "id": "bronze_nifi",
+      "name": "Archived NiFi responses",
+      "layer": "Bronze",
+      "technology": "NiFi / Kafka / MinIO",
+      "location": "bronze/nifi/responses/",
+      "grain": "One archived full response per Kafka offset",
+      "description": "Exact response bytes archived by the NiFi bridge before conversion and offset confirmation. The flow has been tested locally but is not continuously running.",
+      "update": "When the NiFi flow and bridge are started; no continuous schedule is guaranteed.",
+      "inputs": [
+        {
+          "asset": "elexon_atl",
+          "relation": "NiFi polling source"
+        }
+      ],
+      "fields": []
+    },
+    {
+      "id": "delta_bronze",
+      "name": "Delta Bronze capture",
+      "layer": "Bronze",
+      "technology": "Delta Lake / MinIO",
+      "location": "delta-lake/bronze/raw/<snapshot_id>/table",
+      "grain": "Captured object or receipt",
+      "description": "A bounded capture of batch, streaming and NiFi source evidence; records are not unique demand observations.",
+      "update": "Manual or Airflow run; writes a verified immutable snapshot.",
+      "inputs": [
+        {
+          "asset": "bronze_batch",
+          "relation": "capture"
+        },
+        {
+          "asset": "bronze_stream",
+          "relation": "capture"
+        },
+        {
+          "asset": "bronze_nifi",
+          "relation": "capture"
+        }
+      ],
+      "fields": []
+    },
+    {
+      "id": "silver_parquet",
+      "name": "Canonical Silver snapshot (Parquet)",
+      "layer": "Silver",
+      "technology": "Spark / Parquet / MinIO",
+      "location": "silver/atl/snapshots/<snapshot_id>/",
+      "grain": "One real ATL observation per event_time_utc",
+      "description": "Normalizes valid records and deterministically selects a revision. Invalid records go to quarantine; replay is excluded.",
+      "update": "Manually or via orchestration; snapshots are immutable and identified by a manifest.",
+      "inputs": [
+        {
+          "asset": "bronze_batch",
+          "relation": "input"
+        },
+        {
+          "asset": "bronze_stream",
+          "relation": "optional confirmed real inputs"
+        }
+      ],
+      "fields": [
+        {
+          "name": "dataset_id",
+          "type": "string",
+          "meaning": "Dataset identifier ATL.",
+          "unit": "none"
+        },
+        {
+          "name": "event_time_utc",
+          "type": "timestamp",
+          "meaning": "Start of the half-hour interval; business key with dataset_id.",
+          "unit": "UTC"
+        },
+        {
+          "name": "publish_time_utc",
+          "type": "timestamp nullable",
+          "meaning": "Source publication timestamp, when provided.",
+          "unit": "UTC"
+        },
+        {
+          "name": "settlement_date",
+          "type": "date",
+          "meaning": "Settlement date in Europe/London.",
+          "unit": "date"
+        },
+        {
+          "name": "settlement_period",
+          "type": "integer",
+          "meaning": "Half-hour period number on the settlement date.",
+          "unit": "index"
+        },
+        {
+          "name": "demand_mw",
+          "type": "double",
+          "meaning": "Actual total load.",
+          "unit": "MW"
+        },
+        {
+          "name": "payload_hash",
+          "type": "string",
+          "meaning": "Digest of the canonical source record used for lineage and revision tie-breaking.",
+          "unit": "SHA-256"
+        }
+      ]
+    },
+    {
+      "id": "silver_delta",
+      "name": "Canonical Silver from Delta Bronze",
+      "layer": "Silver",
+      "technology": "Spark / Delta Lake / MinIO",
+      "location": "delta-lake/silver/from-bronze/<run_id>/table",
+      "grain": "One real ATL observation per event_time_utc",
+      "description": "Reads Delta Bronze, checks confirmed inputs, normalizes and deduplicates; Great Expectations must pass before publication.",
+      "update": "Manual or Airflow run with published manifest; not continuously guaranteed.",
+      "inputs": [
+        {
+          "asset": "delta_bronze",
+          "relation": "input"
+        }
+      ],
+      "fields": []
+    },
+    {
+      "id": "gold_parquet",
+      "name": "Gold demand aggregates (Parquet)",
+      "layer": "Gold",
+      "technology": "Spark / Parquet / MinIO",
+      "location": "gold/atl/snapshots/<gold_id>/",
+      "grain": "ATL by UTC hour, London day or London week",
+      "description": "Demand statistics, estimated observed energy and coverage derived from a specific Silver snapshot.",
+      "update": "Manual or orchestrated bounded publication.",
+      "inputs": [
+        {
+          "asset": "silver_parquet",
+          "relation": "input"
+        }
+      ],
+      "fields": [
+        {
+          "name": "observed_slots",
+          "type": "long",
+          "meaning": "Number of observed half-hours in the group.",
+          "unit": "half-hours"
+        },
+        {
+          "name": "mean_mw",
+          "type": "double",
+          "meaning": "Average demand across observed half-hours.",
+          "unit": "MW"
+        },
+        {
+          "name": "energy_mwh",
+          "type": "double",
+          "meaning": "Sum of observed demand multiplied by 0.5 hour; missing slots are not estimated.",
+          "unit": "MWh"
+        }
+      ]
+    },
+    {
+      "id": "gold_delta",
+      "name": "Gold demand aggregates (Delta)",
+      "layer": "Gold",
+      "technology": "Spark / Delta Lake / MinIO",
+      "location": "delta-lake/gold/from-bronze/<silver_run_id>/<transform_hash>/",
+      "grain": "ATL by UTC hour, London day or London week",
+      "description": "Three Delta aggregates calculated from Silver Delta and compared with a verified Parquet reference.",
+      "update": "Manual or Airflow run; final manifest confirms the verified set.",
+      "inputs": [
+        {
+          "asset": "silver_delta",
+          "relation": "input"
+        },
+        {
+          "asset": "silver_parquet",
+          "relation": "validation reference"
+        }
+      ],
+      "fields": []
+    },
+    {
+      "id": "warehouse_demand",
+      "name": "Warehouse demand facts",
+      "layer": "Warehouse",
+      "technology": "PostgreSQL",
+      "location": "public.fact_demand",
+      "grain": "One ATL observation per UTC event timestamp",
+      "description": "Current canonical facts consumed by the read-only API and dashboards; stale revisions do not overwrite newer ones.",
+      "update": "Transactional warehouse load from verified Silver; not proof of real-time freshness.",
+      "inputs": [
+        {
+          "asset": "silver_parquet",
+          "relation": "supported load source"
+        },
+        {
+          "asset": "silver_delta",
+          "relation": "supported load source"
+        },
+        {
+          "asset": "gold_delta",
+          "relation": "validation before Delta load"
+        }
+      ],
+      "fields": [
+        {
+          "name": "dataset_id",
+          "type": "text",
+          "meaning": "ATL dataset identifier.",
+          "unit": "none"
+        },
+        {
+          "name": "event_time_utc",
+          "type": "timestamp with time zone",
+          "meaning": "UTC interval start; primary key with dataset_id.",
+          "unit": "UTC"
+        },
+        {
+          "name": "demand_mw",
+          "type": "double precision",
+          "meaning": "Actual total load.",
+          "unit": "MW"
+        },
+        {
+          "name": "publish_time_utc",
+          "type": "timestamp with time zone",
+          "meaning": "Source publication time when available.",
+          "unit": "UTC"
+        },
+        {
+          "name": "ingested_at_utc",
+          "type": "timestamp with time zone",
+          "meaning": "Recorded ingestion time.",
+          "unit": "UTC"
+        },
+        {
+          "name": "payload_hash",
+          "type": "text",
+          "meaning": "Source record digest used for lineage and deterministic revision selection.",
+          "unit": "SHA-256"
+        }
+      ]
+    },
+    {
+      "id": "demand_cube",
+      "name": "Demand decision cube",
+      "layer": "Serving",
+      "technology": "PostgreSQL GROUPING SETS",
+      "location": "public.vw_demand_cube",
+      "grain": "One row per selected OLAP grouping level and dimension combination",
+      "description": "A non-materialized relational cube using London year, month, date, weekday and hour dimensions.",
+      "update": "Recomputed on query from warehouse facts; no separate refresh job.",
+      "inputs": [
+        {
+          "asset": "warehouse_demand",
+          "relation": "input"
+        }
+      ],
+      "fields": [
+        {
+          "name": "cube_level",
+          "type": "text",
+          "meaning": "Identifies the grouping level; do not add rows across different levels.",
+          "unit": "none"
+        },
+        {
+          "name": "observed_slots",
+          "type": "bigint",
+          "meaning": "Count of observed half-hours in the group.",
+          "unit": "half-hours"
+        },
+        {
+          "name": "mean_mw",
+          "type": "double precision",
+          "meaning": "Mean of observed demand values.",
+          "unit": "MW"
+        },
+        {
+          "name": "observed_energy_mwh",
+          "type": "double precision",
+          "meaning": "Observed demand integrated over half-hour intervals; missing slots are excluded.",
+          "unit": "MWh"
+        }
+      ]
+    },
+    {
+      "id": "warehouse_forecast",
+      "name": "Published forecasts table",
+      "layer": "Serving",
+      "technology": "PostgreSQL",
+      "location": "public.fact_forecast",
+      "grain": "Model version, forecast origin and target time",
+      "description": "Experimental forecasts generated from recorded warehouse observations and an MLflow model. Publication does not mean that a model has been promoted. Missing targets remain absent; coverage and input snapshots are recorded in public.forecast_runs.",
+      "update": "Experimental Airflow cycle every 30 minutes while enabled, or explicit energy.ml.predict execution. Partial coverage is declared; frozen prospective scores are stored in public.forecast_evaluations. No model is promoted.",
+      "inputs": [
+        {"asset": "warehouse_demand", "relation": "Exact historical lags available before the forecast reference origin"},
+        {"asset": "mlflow_experiments", "relation": "Finished model artifact selected explicitly for experimental inference"}
+      ],
+      "fields": [
+        {
+          "name": "model_version",
+          "type": "text",
+          "meaning": "Identifier of the model used for a published forecast.",
+          "unit": "none"
+        },
+        {
+          "name": "forecast_origin_utc",
+          "type": "timestamp with time zone",
+          "meaning": "Forecast issue time.",
+          "unit": "UTC"
+        },
+        {
+          "name": "target_time_utc",
+          "type": "timestamp with time zone",
+          "meaning": "Predicted interval start.",
+          "unit": "UTC"
+        },
+        {
+          "name": "predicted_mw",
+          "type": "double precision",
+          "meaning": "Predicted demand.",
+          "unit": "MW"
+        }
+      ]
+    },
+    {
+      "id": "mlflow_experiments",
+      "name": "MLflow backtests and model artifacts",
+      "layer": "Machine Learning",
+      "technology": "MLflow / Spark MLlib",
+      "location": "MLflow experiment energy-demand-forecasting",
+      "grain": "One logged experiment run and its artifacts",
+      "description": "Retrospective chronological backtests and serialized models. A finished artifact may be used explicitly for experimental forecast publication; this does not imply operational model promotion.",
+      "update": "When a backtest is run manually or by the manual Airflow DAG.",
+      "inputs": [
+        {
+          "asset": "warehouse_demand",
+          "relation": "training and evaluation observations"
+        }
+      ],
+      "fields": []
+    }
+  ]
+}

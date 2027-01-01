@@ -1,0 +1,316 @@
+services:
+  pipeline:
+    build:
+      context: .
+      dockerfile: infra/docker/pipeline.Dockerfile
+    image: ${ENERGY_PIPELINE_IMAGE:-energy-pipeline:0.1-local}
+    environment:
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-energy_local}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-local_only_change_me}
+      PGHOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-energy_local}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_only_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-energy}
+      ENERGY_READER_USER: ${ENERGY_READER_USER:-energy_reader}
+      ENERGY_READER_PASSWORD: ${ENERGY_READER_PASSWORD:-energy_reader_local}
+      ENERGY_MONITOR_USER: ${ENERGY_MONITOR_USER:-energy_monitor}
+      ENERGY_MONITOR_PASSWORD: ${ENERGY_MONITOR_PASSWORD:-energy_monitor_local}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      ELEXON_BASE_URL: ${ELEXON_BASE_URL:-https://data.elexon.co.uk/bmrs/api/v1}
+    volumes:
+      - pipeline_work:/opt/energy/data
+      - ./src:/opt/energy/src:ro
+      - ./scripts:/opt/energy/scripts:ro
+      - ./infra/sql:/opt/energy/infra/sql:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    profiles: ["tools"]
+  service-monitor:
+    build:
+      context: .
+      dockerfile: infra/docker/dashboard.Dockerfile
+    image: ${ENERGY_DASHBOARD_IMAGE:-energy-dashboard:0.1-local}
+    command: ["python", "-m", "energy.monitoring.collector"]
+    environment:
+      PGHOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-energy}
+      ENERGY_MONITOR_USER: ${ENERGY_MONITOR_USER:-energy_monitor}
+      ENERGY_MONITOR_PASSWORD: ${ENERGY_MONITOR_PASSWORD:-energy_monitor_local}
+      MONITOR_INTERVAL_SECONDS: ${MONITOR_INTERVAL_SECONDS:-30}
+    volumes:
+      - ./src:/app/src:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    profiles: ["monitoring"]
+  grafana:
+    image: grafana/grafana:11.6.3@sha256:6128afd8174f01e39a78341cb457588f723bbb9c3b25c4d43c4b775881767069
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-energy_admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-energy_local_change_me}
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      ENERGY_READER_USER: ${ENERGY_READER_USER:-energy_reader}
+      ENERGY_READER_PASSWORD: ${ENERGY_READER_PASSWORD:-energy_reader_local}
+      POSTGRES_DB: ${POSTGRES_DB:-energy}
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-13000}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    profiles: ["monitoring"]
+  mlflow:
+    build:
+      context: .
+      dockerfile: infra/docker/mlflow.Dockerfile
+    image: energy-mlflow:2.22.1-local
+    command: ["mlflow", "server", "--host", "0.0.0.0", "--port", "5000", "--workers", "1", "--backend-store-uri", "sqlite:////var/mlflow/mlflow.db", "--artifacts-destination", "/var/mlflow/artifacts", "--serve-artifacts"]
+    ports:
+      - "127.0.0.1:${MLFLOW_PORT:-15000}:5000"
+    volumes:
+      - mlflow_data:/var/mlflow
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s
+    profiles: ["ml"]
+  nifi:
+    image: apache/nifi:1.28.1@sha256:d5fba58c30812904118f3a0f808510f314852c5d74fa7a3fba185070aa4136cb
+    environment:
+      NIFI_WEB_HTTPS_HOST: 0.0.0.0
+      NIFI_WEB_HTTPS_PORT: 8443
+      NIFI_WEB_PROXY_HOST: localhost:${NIFI_PORT:-18443},127.0.0.1:${NIFI_PORT:-18443}
+      SINGLE_USER_CREDENTIALS_USERNAME: ${NIFI_USERNAME:-energy_local}
+      SINGLE_USER_CREDENTIALS_PASSWORD: ${NIFI_PASSWORD:-energy_local_change_me}
+      NIFI_JVM_HEAP_INIT: 512m
+      NIFI_JVM_HEAP_MAX: 1024m
+    ports:
+      - "127.0.0.1:${NIFI_PORT:-18443}:8443"
+    volumes:
+      - nifi_conf:/opt/nifi/nifi-current/conf
+      - nifi_database:/opt/nifi/nifi-current/database_repository
+      - nifi_flowfile:/opt/nifi/nifi-current/flowfile_repository
+      - nifi_content:/opt/nifi/nifi-current/content_repository
+      - nifi_provenance:/opt/nifi/nifi-current/provenance_repository
+      - nifi_state:/opt/nifi/nifi-current/state
+    healthcheck:
+      test: ["CMD-SHELL", "curl --silent --show-error --insecure --fail --max-time 5 https://127.0.0.1:8443/nifi-api/access/config >/dev/null"]
+      interval: 10s
+      timeout: 8s
+      retries: 24
+      start_period: 60s
+    depends_on:
+      kafka:
+        condition: service_healthy
+    profiles: ["nifi"]
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/dashboard.Dockerfile
+    image: ${ENERGY_DASHBOARD_IMAGE:-energy-dashboard:0.1-local}
+    command: ["uvicorn", "energy.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      PGHOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-energy}
+      ENERGY_READER_USER: ${ENERGY_READER_USER:-energy_reader}
+      ENERGY_READER_PASSWORD: ${ENERGY_READER_PASSWORD:-energy_reader_local}
+      STALE_AFTER_SECONDS: ${STALE_AFTER_SECONDS:-5400}
+    ports:
+      - "127.0.0.1:${ENERGY_API_PORT:-18081}:8000"
+    volumes:
+      - ./src:/app/src:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    profiles: ["dashboard"]
+  dashboard:
+    build:
+      context: .
+      dockerfile: infra/docker/frontend.Dockerfile
+    image: ${ENERGY_FRONTEND_IMAGE:-energy-react:1.0-local}
+    ports:
+      - "127.0.0.1:${ENERGY_DASHBOARD_PORT:-18502}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    profiles: ["dashboard"]
+  dashboard-legacy:
+    image: ${ENERGY_DASHBOARD_IMAGE:-energy-dashboard:0.1-local}
+    command: ["streamlit", "run", "/app/dashboard/app.py", "--server.address=0.0.0.0", "--server.port=8501", "--server.headless=true", "--browser.gatherUsageStats=false"]
+    environment:
+      ENERGY_API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:${ENERGY_LEGACY_DASHBOARD_PORT:-18503}:8501"
+    volumes:
+      - ./dashboard:/app/dashboard:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    profiles: ["legacy-dashboard"]
+  airflow:
+    dns:
+      - ${ENERGY_DNS_SERVER:-1.1.1.1}
+    build:
+      context: .
+      dockerfile: infra/docker/airflow.Dockerfile
+    image: energy-airflow:2.10.5-local
+    command: ["python", "/opt/energy/scripts/start_airflow.py"]
+    environment:
+      AIRFLOW__CORE__EXECUTOR: SequentialExecutor
+      AIRFLOW__CORE__LOAD_EXAMPLES: 'false'
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: 'true'
+      AIRFLOW__WEBSERVER__WORKERS: '1'
+      AIRFLOW__WEBSERVER__SECRET_KEY: local-development-only-change-me
+      ENERGY_PROJECT_ROOT: /opt/energy
+      ENERGY_IVY_DIR: /opt/energy/data/ivy-delta
+      ENERGY_FORECAST_RUN_ID: ${ENERGY_FORECAST_RUN_ID:-}
+      PYTHONPATH: /opt/energy/src
+      SPARK_LOCAL_IP: 127.0.0.1
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-energy_local}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-local_only_change_me}
+      PGHOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-energy_local}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_only_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-energy}
+      ENERGY_READER_USER: ${ENERGY_READER_USER:-energy_reader}
+      ENERGY_READER_PASSWORD: ${ENERGY_READER_PASSWORD:-energy_reader_local}
+      ELEXON_BASE_URL: ${ELEXON_BASE_URL:-https://data.elexon.co.uk/bmrs/api/v1}
+      REFRESH_OVERLAP_HOURS: ${REFRESH_OVERLAP_HOURS:-48}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT:-18080}:8080"
+    volumes:
+      - airflow_home:/opt/airflow
+      - airflow_work:/opt/energy/data
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - ./src:/opt/energy/src:ro
+      - ./scripts:/opt/energy/scripts:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8080/health', timeout=5)\""]
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 60s
+    profiles: ["orchestration"]
+  postgres:
+    image: postgres:16.9@sha256:ddfe3e8713e3ee5b8f286082cb12512488dfbf3f5a1ecb0b74a42e6055af0a5f
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-energy_local}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local_only_change_me}
+      POSTGRES_DB: ${POSTGRES_DB:-energy}
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-15432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    profiles: ["core"]
+  kafka-storage-init:
+    image: apache/kafka:3.9.1@sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-ec"]
+    command: ["chown 1000:1000 /tmp/kafka-logs"]
+    network_mode: none
+    volumes:
+      - kafka_data:/tmp/kafka-logs
+    profiles: ["core"]
+  kafka:
+    image: apache/kafka:3.9.1@sha256:4ceccc577f03f51f6af8dbfda55194d0d892f4fa7913ffbded567ce3895622ed
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093,EXTERNAL://:19092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://127.0.0.1:${KAFKA_PORT:-19092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_LOG_RETENTION_HOURS: ${KAFKA_RETENTION_HOURS:-168}
+      KAFKA_HEAP_OPTS: '-Xms256m -Xmx512m'
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    ports:
+      - '127.0.0.1:${KAFKA_PORT:-19092}:19092'
+    volumes:
+      - kafka_data:/tmp/kafka-logs
+    depends_on:
+      kafka-storage-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ['CMD-SHELL', '/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list >/dev/null 2>&1']
+      interval: 10s
+      timeout: 8s
+      retries: 15
+    profiles: ['core']
+  minio:
+    image: dappros/minio:RELEASE.2025-09-07T16-13-09Z@sha256:624bad2fe79a8613aa3c5c9b765ebcab365080b8445cf1b05c357cc7753725f0
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-energy_local}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-local_only_change_me}
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-19000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-19001}:9001"
+    volumes:
+      - minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    profiles: ["core"]
+volumes:
+  pipeline_work:
+  grafana_data:
+  mlflow_data:
+  nifi_conf:
+  nifi_database:
+  nifi_flowfile:
+  nifi_content:
+  nifi_provenance:
+  nifi_state:
+  minio_data:
+  kafka_data:
+  postgres_data:
+  airflow_home:
+  airflow_work:

@@ -1,0 +1,398 @@
+{
+  "apiVersion": 1,
+  "groups": [
+    {
+      "orgId": 1,
+      "name": "Energy operational alerts",
+      "folder": "Energy",
+      "interval": "1m",
+      "rules": [
+        {
+          "uid": "energy-data-stale",
+          "title": "Energy observations stale",
+          "condition": "B",
+          "for": "1m",
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "isPaused": false,
+          "labels": {
+            "project": "energy",
+            "severity": "warning"
+          },
+          "annotations": {
+            "summary": "Latest observation missing, in the future, or older than 90 minutes."
+          },
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 300,
+                "to": 0
+              },
+              "datasourceUid": "energy-postgres",
+              "model": {
+                "refId": "A",
+                "datasource": {
+                  "type": "postgres",
+                  "uid": "energy-postgres"
+                },
+                "rawSql": "SELECT CASE WHEN max(event_time_utc) IS NULL\n        OR max(event_time_utc)>now()+interval '30 minutes'\n        OR max(event_time_utc)<now()-interval '90 minutes' THEN 1.0 ELSE 0.0 END AS value\n        FROM fact_demand WHERE dataset_id='ATL'",
+                "format": "table",
+                "rawQuery": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "classic_conditions",
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "A"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "uid": "energy-service-down",
+          "title": "Essential Energy service unavailable",
+          "condition": "B",
+          "for": "1m",
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "isPaused": false,
+          "labels": {
+            "project": "energy",
+            "severity": "critical"
+          },
+          "annotations": {
+            "summary": "At least one essential service is unavailable, unknown, or has stale probes. Kafka is a TCP observation only."
+          },
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 300,
+                "to": 0
+              },
+              "datasourceUid": "energy-postgres",
+              "model": {
+                "refId": "A",
+                "datasource": {
+                  "type": "postgres",
+                  "uid": "energy-postgres"
+                },
+                "rawSql": "SELECT count(*)::double precision AS value\n        FROM (VALUES ('api_ready'),('minio_ready'),('mlflow_http'),('kafka_tcp'),('airflow_web')) expected(service)\n        LEFT JOIN LATERAL (SELECT state,observed_at_utc FROM service_probe_samples s\n            WHERE s.service=expected.service ORDER BY observed_at_utc DESC LIMIT 1) latest ON true\n        WHERE latest.state IS NULL OR latest.state NOT IN ('reachable','healthy')\n            OR latest.observed_at_utc<now()-interval '2 minutes'",
+                "format": "table",
+                "rawQuery": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "classic_conditions",
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "A"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "uid": "energy-cycle-failed",
+          "title": "Energy automatic forecast cycle failed",
+          "condition": "B",
+          "for": "1m",
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "isPaused": false,
+          "labels": {
+            "project": "energy",
+            "severity": "critical"
+          },
+          "annotations": {
+            "summary": "Latest cycle failed, ran over 25 minutes, or has not started within 90 minutes."
+          },
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 300,
+                "to": 0
+              },
+              "datasourceUid": "energy-postgres",
+              "model": {
+                "refId": "A",
+                "datasource": {
+                  "type": "postgres",
+                  "uid": "energy-postgres"
+                },
+                "rawSql": "SELECT CASE WHEN status='success' AND started_at_utc>now()-interval '90 minutes' THEN 0.0\n        WHEN status='running' AND started_at_utc>now()-interval '25 minutes' THEN 0.0 ELSE 1.0 END AS value\n        FROM (SELECT status,started_at_utc FROM pipeline_runs WHERE pipeline='forecast_cycle'\n            UNION ALL SELECT 'missing', '-infinity'::timestamptz) runs ORDER BY started_at_utc DESC LIMIT 1",
+                "format": "table",
+                "rawQuery": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "classic_conditions",
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "A"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "uid": "energy-forecast-expired",
+          "title": "Energy forecast horizon expired",
+          "condition": "B",
+          "for": "1m",
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "isPaused": false,
+          "labels": {
+            "project": "energy",
+            "severity": "warning"
+          },
+          "annotations": {
+            "summary": "No published target remains in the future."
+          },
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 300,
+                "to": 0
+              },
+              "datasourceUid": "energy-postgres",
+              "model": {
+                "refId": "A",
+                "datasource": {
+                  "type": "postgres",
+                  "uid": "energy-postgres"
+                },
+                "rawSql": "SELECT CASE WHEN max(f.target_time_utc)>now() THEN 0.0 ELSE 1.0 END AS value\n        FROM fact_forecast f JOIN forecast_runs r USING(model_version,forecast_origin_utc)",
+                "format": "table",
+                "rawQuery": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "classic_conditions",
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "A"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "uid": "energy-forecast-partial",
+          "title": "Energy forecast input coverage incomplete",
+          "condition": "B",
+          "for": "1m",
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "isPaused": false,
+          "labels": {
+            "project": "energy",
+            "severity": "warning"
+          },
+          "annotations": {
+            "summary": "Latest experimental forecast lacks some required historical inputs; gaps are not imputed."
+          },
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": {
+                "from": 300,
+                "to": 0
+              },
+              "datasourceUid": "energy-postgres",
+              "model": {
+                "refId": "A",
+                "datasource": {
+                  "type": "postgres",
+                  "uid": "energy-postgres"
+                },
+                "rawSql": "SELECT CASE WHEN published_slots<expected_slots THEN 1.0 ELSE 0.0 END AS value\n        FROM forecast_runs ORDER BY forecast_origin_utc DESC,model_version LIMIT 1",
+                "format": "table",
+                "rawQuery": true,
+                "intervalMs": 1000,
+                "maxDataPoints": 43200
+              }
+            },
+            {
+              "refId": "B",
+              "relativeTimeRange": {
+                "from": 0,
+                "to": 0
+              },
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "classic_conditions",
+                "datasource": {
+                  "type": "__expr__",
+                  "uid": "__expr__"
+                },
+                "conditions": [
+                  {
+                    "evaluator": {
+                      "params": [
+                        0
+                      ],
+                      "type": "gt"
+                    },
+                    "operator": {
+                      "type": "and"
+                    },
+                    "query": {
+                      "params": [
+                        "A"
+                      ]
+                    },
+                    "reducer": {
+                      "type": "last",
+                      "params": []
+                    },
+                    "type": "query"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

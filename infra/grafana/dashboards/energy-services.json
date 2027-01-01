@@ -1,0 +1,83 @@
+{
+  "uid": "energy-services",
+  "title": "Energy Service Observations",
+  "description": "Network observations from the local collector; TCP reachability is not component health.",
+  "tags": [
+    "energy",
+    "services"
+  ],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Latest service observations",
+      "type": "table",
+      "description": "Samples older than 90 seconds or in the future are shown as unknown. TCP reachability is not protocol health; Spark streaming is not monitored.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 11
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "energy-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "energy-postgres"
+          },
+          "rawQuery": true,
+          "rawSql": "WITH expected(service, probe_type) AS (VALUES ('airflow_web','http'), ('airflow_scheduler','scheduler'), ('kafka_tcp','tcp'), ('nifi_tcp','tcp'), ('minio_ready','http'), ('api_ready','http'), ('mlflow_http','http'), ('grafana_http','http'), ('spark_streaming','unsupported')), latest AS (SELECT DISTINCT ON (service) service, state, detail, observed_at_utc FROM service_probe_samples ORDER BY service, observed_at_utc DESC) SELECT e.service, e.probe_type, CASE WHEN l.observed_at_utc IS NULL OR l.observed_at_utc < now() - interval '90 seconds' OR l.observed_at_utc > now() + interval '10 seconds' THEN 'unknown' ELSE l.state END AS state, CASE WHEN l.observed_at_utc IS NULL THEN 'No sample recorded' WHEN l.observed_at_utc < now() - interval '90 seconds' THEN 'Collector sample stale' WHEN l.observed_at_utc > now() + interval '10 seconds' THEN 'Sample timestamp in future' ELSE l.detail END AS detail, l.observed_at_utc, extract(epoch FROM (now() - l.observed_at_utc)) AS sample_age_seconds FROM expected e LEFT JOIN latest l USING (service) ORDER BY e.service",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Recent recorded observations",
+      "type": "table",
+      "description": "Historical probe observations in the selected period. A missing sample does not prove that a service was down.",
+      "gridPos": {
+        "x": 0,
+        "y": 11,
+        "w": 24,
+        "h": 12
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "energy-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "energy-postgres"
+          },
+          "rawQuery": true,
+          "rawSql": "SELECT observed_at_utc, service, probe_type, state, detail FROM service_probe_samples WHERE $__timeFilter(observed_at_utc) ORDER BY observed_at_utc DESC, service LIMIT 500",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    }
+  ]
+}

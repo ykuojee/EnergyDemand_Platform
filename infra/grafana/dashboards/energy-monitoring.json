@@ -1,0 +1,343 @@
+{
+  "uid": "energy-monitoring",
+  "title": "Energy Platform Monitoring",
+  "description": "Warehouse-based monitoring of real Elexon data and recorded warehouse loads.",
+  "tags": [
+    "energy",
+    "warehouse"
+  ],
+  "timezone": "utc",
+  "schemaVersion": 39,
+  "version": 3,
+  "refresh": "1m",
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Latest observation age",
+      "type": "stat",
+      "description": "Age of the latest warehouse observation relative to the server clock. This is not API or pipeline uptime.",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "energy-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "energy-postgres"
+          },
+          "rawQuery": true,
+          "rawSql": "SELECT extract(epoch FROM (now() - max(event_time_utc))) AS age_seconds FROM fact_demand WHERE dataset_id = 'ATL'",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 5400
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 2,
+      "title": "Coverage \u2014 last 7 days (UTC)",
+      "type": "stat",
+      "description": "Last 336 complete half-hour slots ending at the current UTC half-hour boundary. Independent of the dashboard time selection.",
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "energy-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "energy-postgres"
+          },
+          "rawQuery": true,
+          "rawSql": "SELECT 100.0 * count(*) / 336 AS coverage_percent FROM fact_demand WHERE dataset_id = 'ATL' AND event_time_utc >= date_bin('30 minutes', now(), timestamptz '2000-01-01 00:00:00+00') - interval '7 days' AND event_time_utc < date_bin('30 minutes', now(), timestamptz '2000-01-01 00:00:00+00')",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 2,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 95
+              },
+              {
+                "color": "green",
+                "value": 99
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 3,
+      "title": "Missing slots \u2014 last 7 days",
+      "type": "stat",
+      "description": "Missing half-hour slots in the same fixed 7-day UTC window; no imputation.",
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "energy-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "energy-postgres"
+          },
+          "rawQuery": true,
+          "rawSql": "SELECT 336 - count(*) AS missing_slots FROM fact_demand WHERE dataset_id = 'ATL' AND event_time_utc >= date_bin('30 minutes', now(), timestamptz '2000-01-01 00:00:00+00') - interval '7 days' AND event_time_utc < date_bin('30 minutes', now(), timestamptz '2000-01-01 00:00:00+00')",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "textMode": "auto"
+      }
+    },
+    {
+      "id": 4,
+      "title": "Latest warehouse demand",
+      "type": "table",
+      "description": "Latest stored actual demand and source publication time, independent of the dashboard time selection.",
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 5
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "energy-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "energy-postgres"
+          },
+          "rawQuery": true,
+          "rawSql": "SELECT event_time_utc AS observed_at_utc, demand_mw, publish_time_utc FROM fact_demand WHERE dataset_id = 'ATL' ORDER BY event_time_utc DESC LIMIT 1",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 2
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "Actual electricity demand",
+      "type": "timeseries",
+      "description": "Measured actual total load (MW). Missing half-hour slots are shown as gaps, not interpolated.",
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 16,
+        "h": 9
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "energy-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "energy-postgres"
+          },
+          "rawQuery": true,
+          "rawSql": "SELECT slots.time, f.demand_mw FROM generate_series(date_bin('30 minutes', $__timeFrom()::timestamptz, timestamptz '2000-01-01 00:00:00+00'), date_bin('30 minutes', $__timeTo()::timestamptz, timestamptz '2000-01-01 00:00:00+00'), interval '30 minutes') AS slots(time) LEFT JOIN fact_demand f ON f.dataset_id = 'ATL' AND f.event_time_utc = slots.time WHERE slots.time >= $__timeFrom()::timestamptz AND slots.time <= $__timeTo()::timestamptz ORDER BY slots.time",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "suffix: MW",
+          "decimals": 2,
+          "custom": {
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "title": "Daily data coverage (London calendar)",
+      "type": "timeseries",
+      "description": "Coverage of complete London calendar days, including zero for days without observations. Current and partially collected days can be incomplete.",
+      "gridPos": {
+        "x": 16,
+        "y": 5,
+        "w": 8,
+        "h": 9
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "energy-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "energy-postgres"
+          },
+          "rawQuery": true,
+          "rawSql": "SELECT (days.local_day AT TIME ZONE 'Europe/London') AS time, 100.0 * coalesce(v.coverage, 0) AS coverage_percent FROM generate_series(($__timeFrom()::timestamptz AT TIME ZONE 'Europe/London')::date::timestamp, ($__timeTo()::timestamptz AT TIME ZONE 'Europe/London')::date::timestamp, interval '1 day') AS days(local_day) LEFT JOIN vw_daily_demand v ON v.dataset_id = 'ATL' AND v.local_date = days.local_day::date ORDER BY days.local_day",
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 2
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "title": "Warehouse load history",
+      "type": "table",
+      "description": "Only warehouse load runs recorded in PostgreSQL. This is not a complete Airflow, Kafka, NiFi or service-health monitor.",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 8
+      },
+      "datasource": {
+        "type": "postgres",
+        "uid": "energy-postgres"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "postgres",
+            "uid": "energy-postgres"
+          },
+          "rawQuery": true,
+          "rawSql": "SELECT started_at_utc, ended_at_utc, pipeline, status, row_count, error_type, run_id FROM pipeline_runs WHERE $__timeFilter(started_at_utc) ORDER BY started_at_utc DESC LIMIT 100",
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 2
+        },
+        "overrides": []
+      }
+    }
+  ]
+}

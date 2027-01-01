@@ -1,0 +1,4 @@
+pyspark==3.5.7
+minio==7.2.20
+pytest==8.3.5
+confluent-kafka==2.8.2
