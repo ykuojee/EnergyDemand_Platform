@@ -1,5 +1,9 @@
 # État du projet — 31 décembre 2026
 
+## Documentation d’accueil — 1er janvier 2027
+
+Le README a été restructuré pour présenter le périmètre métier, la capture React, les sept vues, l’architecture Mermaid, la stack, un premier parcours batch vers Delta/PostgreSQL, les tests et résultats datés, les livrables et la nouvelle répartition du trinôme. Les cibles Make, modules, routes et liens locaux ont été vérifiés contre le dépôt. Cette modification documentaire ne relance pas la plateforme et ne constitue pas une nouvelle validation technique ni un nouveau push GitHub.
+
 ## Livrables actualisés après migration React — 31 décembre 2026
 
 La finalisation documentaire a repris à la demande du propriétaire. Les nouvelles versions sont dans `reports/livrables_2026-12-31/` : rapport de **20 pages** (DOCX et PDF), présentation de **12 diapositives** (PPTX et PDF) et fiche de **2 pages** (DOCX et PDF). Les versions précédentes restent conservées. Les paragraphes du rapport sont justifiés ; les captures React, les graphiques du cube et les résultats ML sont actualisés à partir des preuves du dépôt. Les PDF ont été rendus et contrôlés visuellement ; le PPTX passe les contrôles structurels et contient deux graphiques natifs avec leurs données embarquées. Reçus : `reports/delivery_build/2026-12-31/document-validation.json` et `deck-validation.json`.
