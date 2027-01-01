@@ -293,13 +293,7 @@ Le répertoire local `data/`, les environnements virtuels, les secrets et les d�
 
 Ces fichiers correspondent à la livraison du **31 décembre 2026**.
 
-## Équipe et contributions
 
-| Membre | Responsabilités |
-| --- | --- |
-| **Daouki Aymane** | Phase 2 : streaming ; phase 3 : traitement, entrepôt et cube ; phase 5 : API, dashboards et monitoring. |
-| **Nassim Niema** | Phase 1 : collecte batch ; phase 4 : Machine Learning et prévisions ; gouvernance et catalogue. |
-| **Badri Sofia** | Phase 0 : préparation et architecture ; phase 6 : intégration et livraison finale. |
 
 ## Documentation et exploitation locale
 
